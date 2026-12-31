@@ -282,7 +282,7 @@ Reviews exist to catch subtle embedded edge cases (flash wear, timer wraparound,
 
 ## 6. Pass CI and maintainer review
 
-Every Pull Request (including fork PRs from external contributors) automatically runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml):
+Every Pull Request (including fork PRs from external contributors) automatically runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml), path-scoped to the tracks touched by the PR (while pushes to `main` run the full suite):
 * `Firmware Core (C99)` — runs `gcc -fanalyzer`, `clang --analyze`, and `cppcheck`; compiles and runs C99 host unit tests under `gcc`, `clang`, and `ASan + UBSan`; enforces `gcovr` line/branch coverage (`>= 85%`); runs `libFuzzer` (`ASan + UBSan`) on every `firmware/tests/fuzz_*.c` harness; and verifies `firmware/core/` contains no vendor SDK `#include`s.
 * `Firmware Targets (Phase 1: nRF52840 & ESP32-C3)` — checks pin headers for duplicate GPIO assignments, compile-checks target HAL entrypoints, and runs PlatformIO builds when target `src/` exists.
 * `Companion Pipeline (Python)` — runs `companion/tests/` with warnings as errors, installs the package, smoke-tests `trace simulate` / `analyze` / `sync` exports, runs `ruff check`, and enforces `>= 85%` coverage with `pytest` + `hypothesis` property-based fuzzing (`[ble,dev]`).
