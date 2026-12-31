@@ -17,19 +17,66 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect CodeQL Languages
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.langs.outputs.include }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Select CodeQL languages from changed paths
+        id: langs
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          event = os.environ.get("GITHUB_EVENT_NAME", "")
+          run_all = event != "pull_request"
+          changed = []
+          if not run_all:
+              has_parent = subprocess.run(
+                  ["git", "rev-parse", "--verify", "HEAD^1"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+              if has_parent:
+                  out = subprocess.check_output(
+                      ["git", "diff", "--name-only", "HEAD^1", "HEAD"], text=True
+                  )
+                  changed = [line.strip() for line in out.splitlines() if line.strip()]
+              else:
+                  run_all = True
+
+          if not run_all and ".github/workflows/codeql.yml" in changed:
+              run_all = True
+
+          include = []
+          if run_all or any(f.startswith("firmware/") for f in changed):
+              include.append({"language": "c-cpp", "build-mode": "manual"})
+          if run_all or any(f.startswith("companion/") for f in changed):
+              include.append({"language": "python", "build-mode": "none"})
+          if run_all or any(f.startswith(("web/", "mobile/")) for f in changed):
+              include.append({"language": "javascript-typescript", "build-mode": "none"})
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"include={json.dumps(include)}\n")
+          print("Selected CodeQL matrix:", include)
+          PY
+
   analyze:
     name: Analyze (${{ matrix.language }})
+    needs: changes
+    if: needs.changes.outputs.include != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: c-cpp
-            build-mode: manual
-          - language: python
-            build-mode: none
-          - language: javascript-typescript
-            build-mode: none
+        include: ${{ fromJson(needs.changes.outputs.include) }}
 
     steps:
       - uses: actions/checkout@v7
