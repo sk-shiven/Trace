@@ -71,3 +71,29 @@ Here is how Trace's Strava-style cleanup pipeline (`companion/trace_pipeline/cle
 * **Step 2 — Stationary Drift Dead-Zone ("Clean up the traffic-light blots"):** When movement over a 5-second window stays below a slow walking pace (`< 0.5 m/s`), the app assumes you stopped moving and pins the micro-wiggling to an anchor so it doesn't pad your mileage or tank your pace.
 * **Step 3 — 2D Kalman Filter ("Smooth the shaky hand"):** Instead of trusting every individual dot blindly, the app blends each new point in local ENU meters with your recent direction and speed (`[x, y, vx, vy]`). You get steady, trustworthy total distance and per-km splits.
 * **Step 4 — Ramer–Douglas–Peucker Simplification ("Trace with a clean ruler"):** Once the real distance and splits are already computed from the smoothed track, the app drops redundant middle points along nearly straight segments (`~3–5 m` tolerance) so the final Google Maps encoded polyline looks crisp and clean.
+
+---
+
+## 5. GPS UART Input (`firmware/core/nmea.c`)
+
+The GPS module talks to the MCU over a plain UART: NMEA 0183 text sentences for fixes, speed and time, plus occasional u-blox binary (UBX) frames for configuration, A-GPS acknowledgements and, on modules that support it, `NAV-PVT`. `firmware/core/nmea.c` is the portable, host-tested half of that link: it turns a byte stream into a `TraceGpsFix` and never touches a vendor SDK header.
+
+**Why a streaming parser and not a line reader.** A UART hands the firmware whatever bytes have arrived, so a sentence can be split across reads or arrive with a binary frame in the middle of it. `trace_nmea_feed()` takes any chunk size, resynchronises on the next `$`, drops oversize lines whole instead of half-parsing them, and frames UBX messages (`B5 62`, class, id, length, Fletcher-16 checksum) so a binary frame cannot corrupt the sentence that follows it.
+
+**What it tracks.** `TraceGpsFix` carries the fields the puck actually needs, and each sentence updates the part it owns:
+
+| Sentence | Fields used |
+| :--- | :--- |
+| `GGA` | fix quality, satellites used, HDOP, MSL altitude, lat/lon |
+| `RMC` | lat/lon, speed over ground, course over ground, UTC date + time |
+| `GSA` | 2D/3D fix selection (`fix_3d`) |
+
+Talker IDs are ignored (`GPGGA`, `GNGGA`, `GLGGA`, `GAGGA` and `BDGGA` all parse), every sentence is checksum-verified before it is trusted, and the RMC date/time is converted to Unix seconds with a proleptic-Gregorian day count, so no `time.h` or locale dependency enters the firmware core.
+
+**Wiring it to the state machine.** A target's UART ISR or DMA callback feeds received bytes straight into `trace_nmea_feed()`. The `on_sentence` callback is where the target maps state to events:
+
+* `TRACE_EVT_GPS_FIX_3D` / `TRACE_EVT_GPS_FIX_LOST` from `fix.has_position && fix.fix_3d`, so the LED pulse stops on a real 3D fix rather than on the first sentence.
+* `TRACE_EVT_GPS_SAMPLE` with `trace_gps_fix_to_point()`, which refuses to build a `GpsPoint` until both a position and a timestamp exist, so a half-initialised RTC cannot stamp samples with `0`.
+* `CMD_PUSH_AGPS` payloads are forwarded to the module UART unchanged through `TraceHal::gps_feed_agps`.
+
+**Not in this module.** UBX `NAV-PVT` decoding is left to the target: `on_ubx` hands over the validated class, id and payload, which is enough for a target to enable `NAV-PVT` on a module that reports it and to read fix type, satellite count and 1e-7-degree coordinates without re-deriving framing. Host tests for every sentence type, checksum failure, UBX framing, and byte-at-a-time feeding live in `firmware/tests/test_nmea.c` and run under `make -C firmware test`.
