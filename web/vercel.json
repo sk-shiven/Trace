@@ -13,6 +13,10 @@
   ],
   "rewrites": [
     {
+      "source": "/pulse/:match*",
+      "destination": "https://trace-theta-rose.vercel.app/_vercel/insights/:match*"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
